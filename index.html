@@ -62,13 +62,14 @@ details{margin-top:14px;font-size:14px;color:var(--mut)}
   </div>
   <div class="row" style="margin-top:10px">
     <button id="mView" class="on">Compare</button>
-    <button id="mTap">Tap to paint</button>
-    <button id="mTapX">Tap to unpaint</button>
+    <button id="mTap">Select wall</button>
+    <button id="mTapX">Cut out</button>
     <button id="mBrush">Brush</button>
     <button id="mErase">Eraser</button>
     <select id="target" aria-label="What you are painting"><option value="wall">Painting: walls</option><option value="ceil">Painting: ceiling</option></select>
   </div>
   <div class="row" style="margin-top:8px">
+    <span id="selBar" style="display:none;gap:8px;flex-wrap:wrap"><button id="selPaint" class="on">Paint selection</button><button id="selUnpaint">Unpaint selection</button><button id="selClear">Clear</button></span>
     <button id="smaller" disabled>Smaller</button>
     <button id="bigger" disabled>Bigger</button>
     <button id="undo">Undo</button>
@@ -90,17 +91,29 @@ details{margin-top:14px;font-size:14px;color:var(--mut)}
   <p class="mut">Now using: <span id="active"></span></p>
   <div class="chips" id="chips"></div>
   <button id="allWalls">Paint all walls in this photo with it</button>
+  <h2 style="margin-top:16px">Add a paint color</h2>
+  <p class="mut">From a photo of a paint chip: tap the paint, and if you can, tap white paper next to it so the app can correct for your lighting.</p>
+  <label class="btn">Choose chip photo<input id="chipFile" type="file" accept="image/*" hidden></label>
+  <div id="chipBox" hidden>
+    <div class="row" style="margin:8px 0"><button id="chipPaint" class="on">Tap the paint</button><button id="chipWhite">Tap white paper</button></div>
+    <canvas id="chipCv" width="10" height="10" style="width:100%;height:auto;border-radius:8px;touch-action:none;display:block"></canvas>
+    <div class="row" style="margin-top:8px"><span id="chipSw" style="width:64px;height:44px;border-radius:8px;border:1px solid var(--line)"></span><span id="chipHex" class="mut"></span></div>
+    <p class="mut" id="chipNote" style="margin-top:6px"></p>
+    <div class="add" style="grid-template-columns:minmax(0,1fr) auto"><input type="text" id="chipName" placeholder="Name, e.g. SW 7036 Accessible Beige" aria-label="Chip color name"><button id="chipAdd" disabled>Add color</button></div>
+  </div>
+  <p class="mut" style="margin-top:10px">Or pick a color by its code:</p>
+  <div class="add">
+    <input type="color" id="newC" value="#c9bfae" aria-label="New color">
+    <input type="text" id="newN" placeholder="Name, e.g. SW Agreeable Gray" aria-label="New color name">
+    <button id="addC">Add</button>
+  </div>
   <h2 style="margin-top:16px">Ceiling</h2>
   <div class="row" id="ceilModes"><button data-m="none">Leave as is</button><button data-m="same">Same as walls</button><button data-m="color">Its own color</button></div>
   <div class="chips" id="ceilChips"></div>
   <h2 style="margin-top:16px">Your walls now</h2>
   <p class="mut">The color these walls are painted today. The app needs it to show how much lighter or darker the new paint will be.</p>
   <div class="chips" id="curChips"></div>
-  <div class="add">
-    <input type="color" id="newC" value="#c9bfae" aria-label="New color">
-    <input type="text" id="newN" placeholder="Name, e.g. SW Agreeable Gray" aria-label="New color name">
-    <button id="addC">Add</button>
-  </div>
+
   <details>
     <summary>How it works</summary>
     <p>Two AI models run in your browser: one recognizes which parts of the photo are wall, the other traces exact edges so trim, doors, windows and furniture stay unpainted. The new color keeps the photo's light and shadows. The first run downloads the models (roughly 15 to 50 MB on Fast, about 130 MB on Best). Your photos never leave your device.</p>
@@ -205,7 +218,7 @@ function drawStrip(){
   photos.forEach((p,i)=>{const b=document.createElement('button');b.setAttribute('aria-label','Photo '+(i+1));b.className=p===cur?'on':'';const im=document.createElement('img');im.src=p.thumb;im.alt='';b.append(im);b.onclick=()=>open(p);$('strip').append(b)});
 }
 async function open(p){
-  cur=p;p.cur=p.cur||curDefault;drawStrip();drawCur();$('empty').hidden=true;cv.hidden=false;cv.width=p.W;cv.height=p.H;
+  if(sel)clearSel();cur=p;p.cur=p.cur||curDefault;drawStrip();drawCur();$('empty').hidden=true;cv.hidden=false;cv.width=p.W;cv.height=p.H;
   p.out=p.out||new ImageData(p.W,p.H);paint();
   if(!p.done)await autoDetect(p);
 }
@@ -302,7 +315,7 @@ async function traceSurface(p,S,O,label){
       const R=await samRun(p,batch.map(([x,y])=>[[x,y,1]]));used+=batch.length;
       for(let i=0;i<batch.length;i++){
         let best=-1,bestA=0;
-        for(let m=0;m<3;m++){const st=lrStats(p,R,i,m,S,O);if(st.inW>=.6&&st.inO<=.15&&st.A>bestA){best=m;bestA=st.A}}
+        const sd=seedLab(p,batch[i][0],batch[i][1]);for(let m=0;m<3;m++){const st=lrStats(p,R,i,m,S,O);if(st.inW>=.6&&st.inO<=.15&&st.A>bestA&&homog(p,R,i,m,sd)>=.8){best=m;bestA=st.A}}
         if(best<0)continue;accepted++;
         const mk=lrUpsample(p,R,i,best);for(let k=0;k<n;k++)if(mk[k]&&!O[k])union[k]=1;
       }
@@ -312,7 +325,7 @@ async function traceSurface(p,S,O,label){
   log(label+': '+accepted+' of '+used+' samples traced, covering '+(100*cov/Math.max(1,sPx)).toFixed(0)+'% of what was recognized.');
   busy('Cleaning up edges…');await tick();
   const cand=new Uint8Array(n),both=new Uint8Array(n);let nb=0;
-  for(let k=0;k<n;k++){if(union[k]||(S[k]&&!O[k]))cand[k]=1;if(union[k]&&S[k]){both[k]=1;nb++}}
+  for(let k=0;k<n;k++){if(union[k]||(!accepted&&S[k]&&!O[k]))cand[k]=1;if(union[k]&&S[k]){both[k]=1;nb++}}
   const fin=refineMask(p,cand,nb>n*.01?both:S);
   fillSpecks(fin,W,H,Math.round(n*.0003),O);
   return fin;
@@ -330,8 +343,8 @@ async function autoDetect(p){
     invalidate(p);paint();
     let c=0;for(let k=0;k<n;k++)if(p.lbl[k]&&p.lbl[k]!==CEIL)c++;
     log('Painted '+(100*c/n).toFixed(0)+'% of the photo as wall.');
-    showErr(c<n*.02?'Very little wall was found in this photo. Use “Tap to paint” on each wall.':'');
-    hint('Drag across the photo to compare. Missed a spot? “Tap to paint” it. Painted something wrong? “Tap to unpaint”.');
+    showErr(c<n*.02?'Very little wall was found in this photo. Use “Select wall” on each wall.':'');
+    hint('Drag across the photo to compare. Missed a wall? Use “Select wall”. Paint on trim or decor? Select it and tap “Unpaint selection”.');
   }catch(e){console.error(e);log('ERROR: '+(e.stack||e.message||e));showErr('Wall finding failed: '+(e.message||e)+'. '+(/^content:|^file:/.test(location.protocol)?'Opening the file from a file manager can block the AI download. Open the app from a web address instead. ':inPreview?'This preview may be blocking the AI model download. Save the file and open it in Chrome. ':'Check your internet connection (the first run downloads the AI models), then tap “Find walls again”. ')+' If it keeps failing, open Status details and send me what it says.')}
   finally{busy('');setBusyUI(false)}
 }
@@ -345,7 +358,7 @@ async function detectCeiling(p,inside){
     for(let k=0;k<p.lbl.length;k++)if(p.lbl[k]===CEIL)p.lbl[k]=0;
     if(c)for(let k=0;k<p.lbl.length;k++)if(c[k]&&!p.lbl[k])p.lbl[k]=CEIL;
     p.ceilDone=true;
-    if(!c)hint('No ceiling recognized in this photo. Choose “Ceiling” under Painting and tap it.');
+    if(!c)hint('No ceiling recognized in this photo. Choose “Painting: ceiling” and use “Select wall” on it.');
   }catch(e){console.error(e);log('ERROR: '+(e.stack||e.message||e));showErr('Ceiling finding failed: '+(e.message||e))}
   finally{if(!inside){busy('');setBusyUI(false);invalidate(p);paint()}}
 }
@@ -364,6 +377,8 @@ function refineMask(p,cand,coreSrc){
   for(let k=0;k<n;k++)if(inner[k]&&cand[k]){out[k]=1;q[t++]=k}
   if(!t)for(let k=0;k<n;k++)if(core[k]){out[k]=1;q[t++]=k}
   while(h<t){const k=q[h++],x=k%W;for(const nb of[x>0?k-1:-1,x<W-1?k+1:-1,k-W,k+W])if(nb>=0&&nb<n&&!out[nb]&&cand[nb]&&ok(nb)){out[nb]=1;q[t++]=nb}}
+  for(let k=0;k<n;k++)if(out[k]){const w=bc[k];if(w<.01)continue;const dL=lab.L[k]-bL[k]/w;
+    if(Math.abs(lab.A[k]-bA[k]/w)>7||Math.abs(lab.B[k]-bB[k]/w)>9||dL<-40)out[k]=0}
   return out;
 }
 function gradOf(p){if(p.grad)return p.grad;const {W,H}=p,L=labOf(p).L,G=new Float32Array(W*H);
@@ -376,30 +391,45 @@ function fillSpecks(m,W,H,maxA,block){
     if(!edge&&!blocked&&t<=maxA)for(let i=0;i<t;i++)m[q[i]]=1}
 }
 
-// ---------- tap tools ----------
-let last=null;
-async function tap(p,x,y,add){
+// ---------- select tool: tap walls to include, tap trim/decor to cut out, then paint ----------
+let sel=null,last=null;
+function seedLab(p,x,y){const lab=labOf(p),r=3,v=[[],[],[]];for(let yy=Math.max(0,y-r);yy<=Math.min(p.H-1,y+r);yy++)for(let xx=Math.max(0,x-r);xx<=Math.min(p.W-1,x+r);xx++){const k=yy*p.W+xx;v[0].push(lab.L[k]);v[1].push(lab.A[k]);v[2].push(lab.B[k])}
+  return v.map(a=>{a.sort((m,n)=>m-n);return a[a.length>>1]})}
+function homog(p,R,pi,mi,sd){ // share of a mask that looks like the wall where you tapped (decor and frames lower it)
+  const {M}=R,base=(pi*3+mi)*M*M,s=M/p.pad,vw=Math.ceil(p.rw*s),vh=Math.ceil(p.rh*s),lab=labOf(p);let A=0,ok=0;
+  for(let v=0;v<vh;v++)for(let u=0;u<vw;u++){if(R.data[base+v*M+u]<=0)continue;A++;
+    const x=Math.min(p.W-1,Math.floor((u+.5)/s*p.W/p.rw)),y=Math.min(p.H-1,Math.floor((v+.5)/s*p.H/p.rh)),k=y*p.W+x;
+    if(Math.abs(lab.A[k]-sd[1])<5&&Math.abs(lab.B[k]-sd[2])<6&&lab.L[k]>sd[0]-35&&lab.L[k]<sd[0]+9)ok++}
+  return A?ok/A:0;
+}
+async function selTap(p,x,y,lab){
+  if(!sel||sel.p!==p)sel={p,pts:[]};
+  if(lab===0&&!sel.pts.some(q=>q[2]===1)){hint('First tap a wall with “Select wall”, then use “Cut out” on anything that should not be painted.');return}
   setBusyUI(true);
   try{
-    await prepSam(p);busy(add?'Finding that wall…':'Finding that area…');await tick();
-    const R=await samRun(p,[[[x,y,1]]]);
-    const st=[0,1,2].map(m=>({m,...lrStats(p,R,0,m)})).sort((a,b)=>a.A-b.A);
-    let idx;
-    if(add){idx=-1;st.forEach((s,i)=>{if(s.A>0&&(!p.wall||s.inW>=.4)&&s.inO<=.25)idx=i});if(idx<0)idx=st.reduce((bi,s,i)=>s.iou>st[bi].iou?i:bi,0)}
-    else idx=st.reduce((bi,s,i)=>s.iou>st[bi].iou?i:bi,0);
-    pushUndo(p);last={p,R,st,idx,add,before:p.lbl.slice()};applyLast();
+    await prepSam(p);busy('Finding that area…');await tick();
+    sel.pts.push([x,y,lab]);
+    const R=await samRun(p,[sel.pts]),sd=seedLab(p,...sel.pts.find(q=>q[2]===1));
+    const st=[0,1,2].map(m=>({m,...lrStats(p,R,0,m),h:homog(p,R,0,m,sd)})).sort((a,b)=>a.A-b.A);
+    let idx=-1;
+    if(sel.pts.length===1)st.forEach((s,i)=>{if(s.A>0&&s.h>=.8)idx=i});
+    if(idx<0)idx=st.reduce((bi,s,i)=>s.iou>st[bi].iou?i:bi,0);
+    Object.assign(sel,{R,st,idx});buildSel();
+    hint('Orange = selected. Tap more walls with “Select wall”, tap trim or decor with “Cut out”, then “Paint selection”.');
   }catch(e){console.error(e);log('ERROR: '+(e.stack||e.message||e));showErr('Could not trace that area: '+(e.message||e))}
   finally{busy('');setBusyUI(false)}
 }
-function applyLast(){
-  const {p,R,st,idx,add,before}=last;p.lbl.set(before);
-  let mk=lrUpsample(p,R,0,st[idx].m);if(add)mk=refineMask(p,mk,mk);const tv=$('target').value==='ceil'?CEIL:active+1;for(let k=0;k<mk.length;k++)if(mk[k])p.lbl[k]=add?tv:0;
-  if(add&&tv===CEIL&&ceil.mode==='none'){ceil.mode='same';savePal();drawCeil()}
-  $('smaller').disabled=idx===0;$('bigger').disabled=idx===st.length-1;
-  invalidate(p);paint();
-}
-$('smaller').onclick=()=>{if(last&&last.idx>0){last.idx--;applyLast()}};
-$('bigger').onclick=()=>{if(last&&last.idx<last.st.length-1){last.idx++;applyLast()}};
+function buildSel(){const {p,R,st,idx}=sel;sel.mask=lrUpsample(p,R,0,st[idx].m);
+  $('smaller').disabled=idx===0;$('bigger').disabled=idx===st.length-1;$('selBar').style.display='inline-flex';paint(true)}
+function clearSel(){sel=null;$('selBar').style.display='none';$('smaller').disabled=$('bigger').disabled=true;paint(true)}
+$('smaller').onclick=()=>{if(sel&&sel.idx>0){sel.idx--;buildSel()}};
+$('bigger').onclick=()=>{if(sel&&sel.idx<sel.st.length-1){sel.idx++;buildSel()}};
+$('selPaint').onclick=()=>{if(!sel?.mask)return;const p=sel.p;pushUndo(p);const mk=refineMask(p,sel.mask,sel.mask),tv=$('target').value==='ceil'?CEIL:active+1;
+  for(let k=0;k<mk.length;k++)if(mk[k])p.lbl[k]=tv;
+  if(tv===CEIL&&ceil.mode==='none'){ceil.mode='same';savePal();drawCeil()}
+  clearSel();invalidate(p);paint();hint('Painted. Select another wall, or drag in Compare to see before and after.')};
+$('selUnpaint').onclick=()=>{if(!sel?.mask)return;const p=sel.p;pushUndo(p);for(let k=0;k<sel.mask.length;k++)if(sel.mask[k])p.lbl[k]=0;clearSel();invalidate(p);paint()};
+$('selClear').onclick=clearSel;
 
 // ---------- brush ----------
 let stroke=null;
@@ -413,7 +443,7 @@ function dab(p,x,y){const R=+$('size').value*Math.max(p.W,p.H)/100,R2=R*R,v=mode
 
 // ---------- rendering ----------
 function invalidate(p){p.alpha=null}
-function pushUndo(p){p.undo.push(p.lbl.slice());if(p.undo.length>15)p.undo.shift();last=null;$('smaller').disabled=$('bigger').disabled=true}
+function pushUndo(p){p.undo.push(p.lbl.slice());if(p.undo.length>15)p.undo.shift()}
 function smoothBin(m,W,H,r){const f=new Float32Array(m.length);for(let k=0;k<m.length;k++)f[k]=m[k];const s=boxBlur(f,W,H,r),o=new Uint8Array(m.length);for(let k=0;k<m.length;k++)o[k]=s[k]>=.5?1:0;return o}
 function normBlur(mask,vals,W,H,r){const n=mask.length,c=new Float32Array(n);for(let k=0;k<n;k++)c[k]=mask[k];const bc=boxBlur(c,W,H,r);
   return [bc,...vals.map(V=>{const t=new Float32Array(n);for(let k=0;k<n;k++)if(mask[k])t[k]=V[k];return boxBlur(t,W,H,r)})]}
@@ -460,7 +490,9 @@ function paint(fast){
   if(mode==='view'){const sx=Math.round(split*W);
     for(let y=0;y<H;y++){const s=y*W*4;d.set(p.px.subarray(s,s+sx*4),s);for(let x=Math.max(0,sx-2);x<Math.min(W,sx+2);x++){const q=s+x*4;d[q]=d[q+1]=d[q+2]=255}}}
   if(hl||stroke){for(let k=0;k<p.lbl.length;k++)if(p.lbl[k]){const q=k*4;d[q]=d[q]*.6+29*.4;d[q+1]=d[q+1]*.6+43*.4;d[q+2]=d[q+2]*.6+216*.4}}
+  if(sel&&sel.p===p&&sel.mask){const m=sel.mask;for(let k=0;k<m.length;k++)if(m[k]){const q=k*4;d[q]=d[q]*.5+255*.5;d[q+1]=d[q+1]*.5+150*.5;d[q+2]=d[q+2]*.5}}
   ctx.putImageData(img,0,0);
+  if(sel&&sel.p===p){const r=Math.max(6,W/110);for(const [x,y,l] of sel.pts){ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fillStyle=l?'#16a34a':'#dc2626';ctx.fill();ctx.lineWidth=r/3;ctx.strokeStyle='#fff';ctx.stroke()}}
   document.querySelectorAll('.tag').forEach(t=>t.style.display=mode==='view'?'block':'none');
 }
 
@@ -469,17 +501,17 @@ const XY=e=>{const r=cv.getBoundingClientRect();return [(e.clientX-r.left)/r.wid
 let dragging=false,busyNow=false;
 cv.addEventListener('pointerdown',e=>{if(!cur||busyNow)return;cv.setPointerCapture(e.pointerId);const [x,y]=XY(e);
   if(mode==='view'){dragging=true;split=Math.min(1,Math.max(0,x/cur.W));paint(true)}
-  else if(mode==='tap'||mode==='tapx')tap(cur,Math.round(x),Math.round(y),mode==='tap');
+  else if(mode==='tap'||mode==='tapx')selTap(cur,Math.round(x),Math.round(y),mode==='tap'?1:0);
   else{pushUndo(cur);const lab=labOf(cur),k=Math.floor(y)*cur.W+Math.floor(x);stroke={x,y,L:lab.L[k],A:lab.A[k],B:lab.B[k]};dab(cur,x,y);paint(true)}});
 cv.addEventListener('pointermove',e=>{if(!cur)return;const [x,y]=XY(e);
   if(dragging){split=Math.min(1,Math.max(0,x/cur.W));paint(true)}
   else if(stroke){const d=Math.hypot(x-stroke.x,y-stroke.y),k=Math.max(1,Math.ceil(d/3));for(let i=1;i<=k;i++)dab(cur,stroke.x+(x-stroke.x)*i/k,stroke.y+(y-stroke.y)*i/k);stroke.x=x;stroke.y=y;paint(true)}});
 for(const ev of['pointerup','pointercancel'])cv.addEventListener(ev,()=>{dragging=false;if(stroke){stroke=null;invalidate(cur);paint()}});
 const MODES={mView:'view',mTap:'tap',mTapX:'tapx',mBrush:'brush',mErase:'erase'};
-const HINTS={view:'Drag across the photo to compare before and after.',tap:'Tap a wall the paint missed. Use Smaller or Bigger if it grabbed too little or too much.',tapx:'Tap anything painted by mistake (trim, a door, a cabinet). Use Smaller or Bigger to adjust.',brush:'Start each stroke on the wall. The brush only paints pixels that match the wall where you started, so trim and furniture stay clear.',erase:'Brush away paint by hand.'};
+const HINTS={view:'Drag across the photo to compare before and after.',tap:'Tap a wall to select it (orange). Tap more spots to add to it. Smaller or Bigger change how much one tap grabs.',tapx:'Tap trim, frames or decor inside the orange selection to cut them out.',brush:'Start each stroke on the wall. The brush only paints pixels that match the wall where you started, so trim and furniture stay clear.',erase:'Brush away paint by hand.'};
 for(const id in MODES)$(id).onclick=()=>{mode=MODES[id];for(const j in MODES)$(j).classList.toggle('on',j===id);$('sizeBox').style.display=mode==='brush'||mode==='erase'?'flex':'none';hint(HINTS[mode]);paint(true)};
 $('hl').onclick=()=>{hl=!hl;$('hl').textContent='Highlight: '+(hl?'on':'off');paint(true)};
-$('undo').onclick=()=>{if(!cur||!cur.undo.length)return;cur.lbl.set(cur.undo.pop());last=null;$('smaller').disabled=$('bigger').disabled=true;invalidate(cur);paint()};
+$('undo').onclick=()=>{if(!cur)return;if(sel&&sel.pts.length>1){sel.pts.pop();sel.p=null;const pts=sel.pts;sel=null;(async()=>{for(const q of pts)await selTap(cur,...q)})();return}if(sel){clearSel();return}if(!cur.undo.length)return;cur.lbl.set(cur.undo.pop());invalidate(cur);paint()};
 $('auto').onclick=()=>{if(cur&&!busyNow)autoDetect(cur)};
 $('quality').onchange=()=>{seg=null;photos.forEach(p=>{p.wall=null;p.ceilDone=false});if(cur&&!busyNow){cur.done=false;autoDetect(cur)}};
 $('save').onclick=()=>{if(!cur)return;const c=document.createElement('canvas');c.width=cur.W;c.height=cur.H;c.getContext('2d').putImageData(cur.out,0,0);
@@ -500,7 +532,7 @@ function pick(i){
     else if(vals.size>1)hint('This photo has more than one color. Tap a wall to give it this color, or use “Paint all walls”.')}
 }
 $('allWalls').onclick=()=>{if(!cur)return;pushUndo(cur);for(let k=0;k<cur.lbl.length;k++)if(cur.lbl[k]&&cur.lbl[k]!==CEIL)cur.lbl[k]=active+1;invalidate(cur);paint()};
-$('addC').onclick=()=>{const c=$('newC').value,n=$('newN').value.trim()||c;PAL.push([n,c]);$('newN').value='';pick(PAL.length-1)};
+$('addC').onclick=()=>{const c=$('newC').value,n=$('newN').value.trim()||c;PAL.push([n,c]);$('newN').value='';pick(PAL.length-1);drawCeil()};
 let curDefault='#d6d1c8';try{curDefault=localStorage.getItem('wallpainter-cur')||curDefault}catch(e){}
 const NOWS=[['Greige (most of your house)','#d6d1c8'],['Dark green (hall and family room)','#46584c'],['Off-white','#efece4']];
 function drawCur(){
@@ -519,6 +551,26 @@ function drawCeil(){
 $('ceilModes').onclick=async e=>{const m=e.target.dataset?.m;if(!m)return;ceil.mode=m;savePal();drawCeil();
   if(cur&&m!=='none'&&!cur.ceilDone&&!busyNow)await detectCeiling(cur);
   if(cur){invalidate(cur);paint()}};
+let chip=null,chipMode='paint';
+$('chipFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  const bmp=await createImageBitmap(f,{imageOrientation:'from-image'}),s=Math.min(1,1000/Math.max(bmp.width,bmp.height)),c=$('chipCv');
+  c.width=Math.round(bmp.width*s);c.height=Math.round(bmp.height*s);const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(bmp,0,0,c.width,c.height);
+  chip={img:x.getImageData(0,0,c.width,c.height),W:c.width,H:c.height,paint:null,white:null};$('chipBox').hidden=false;setChipMode('paint');drawChip()};
+function setChipMode(m){chipMode=m;$('chipPaint').classList.toggle('on',m==='paint');$('chipWhite').classList.toggle('on',m==='white')}
+$('chipPaint').onclick=()=>setChipMode('paint');$('chipWhite').onclick=()=>setChipMode('white');
+function chipSample(x,y){const r=Math.max(3,Math.round(chip.W*.012)),d=chip.img.data,v=[[],[],[]];
+  for(let yy=Math.max(0,y-r);yy<=Math.min(chip.H-1,y+r);yy++)for(let xx=Math.max(0,x-r);xx<=Math.min(chip.W-1,x+r);xx++){if((xx-x)**2+(yy-y)**2>r*r)continue;const k=(yy*chip.W+xx)*4;for(let c=0;c<3;c++)v[c].push(LIN[d[k+c]])}
+  return v.map(a=>{a.sort((m,n)=>m-n);return a[a.length>>1]})}
+function chipHex(){if(!chip?.paint)return null;let c=chip.paint.c;
+  if(chip.white){const w=chip.white.c;c=c.map((v,i)=>v*.87/Math.max(w[i],1e-3))} // white paper is about #f0f0f0
+  return '#'+c.map(v=>Math.round(OUT[Math.min(4095,Math.max(0,v)*4095|0)]).toString(16).padStart(2,'0')).join('')}
+function drawChip(){const x=$('chipCv').getContext('2d');x.putImageData(chip.img,0,0);const r=Math.max(6,chip.W*.012);
+  for(const [m,col] of[['paint','#16a34a'],['white','#1d2bd8']]){const pt=chip[m];if(!pt)continue;x.beginPath();x.arc(pt.x,pt.y,r+3,0,7);x.lineWidth=4;x.strokeStyle='#fff';x.stroke();x.beginPath();x.arc(pt.x,pt.y,r+3,0,7);x.lineWidth=2;x.strokeStyle=col;x.stroke()}
+  const h=chipHex();$('chipSw').style.background=h||'transparent';$('chipHex').textContent=h?h.toUpperCase():'Tap the paint color in the photo.';$('chipAdd').disabled=!h;
+  $('chipNote').textContent=!h?'':chip.white?'Corrected using the white paper you tapped.':'Tip: tap “Tap white paper”, then a white area beside the chip, for a truer color.'}
+$('chipCv').addEventListener('pointerdown',e=>{if(!chip)return;const r=$('chipCv').getBoundingClientRect(),x=Math.round((e.clientX-r.left)/r.width*chip.W),y=Math.round((e.clientY-r.top)/r.height*chip.H);
+  chip[chipMode]={x,y,c:chipSample(x,y)};if(chipMode==='white')setChipMode('paint');drawChip()});
+$('chipAdd').onclick=()=>{const h=chipHex();if(!h)return;const n=$('chipName').value.trim()||('Paint chip '+h.toUpperCase());PAL.push([n,h]);$('chipName').value='';pick(PAL.length-1);drawCeil();hint('Added '+n+'. It is now the selected paint color.')};
 drawChips();drawCeil();drawCur();hint('Add a photo to start.');if(inPreview)$('previewNote').style.display='block';
 window.__wp={photos,get cur(){return cur},autoDetect,setModels:(s,m)=>{seg=s;sam=m;samQ=$('quality').value},lib};
 }
