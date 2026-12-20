@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wall Painter</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#18181a);--ink:light-dark(#151514,#eeeeea);--mut:light-dark(#5f5f5a,#a8a8a2);--line:light-dark(#d8d8d4,#3a3a3c);--soft:light-dark(#f2f2ef,#232325);--acc:#1d2bd8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,select,.btn{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:0 14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+main{max-width:1280px;margin:0 auto;padding:12px 14px 40px;display:grid;gap:14px}
+@media(min-width:1000px){main{grid-template-columns:minmax(0,1fr) 340px;align-items:start}}
+h1{font-size:28px;line-height:1.1;margin:2px 0;font-weight:650}
+.mut{color:var(--mut);font-size:14px;margin:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#strip{display:flex;gap:8px;overflow-x:auto;padding:6px 0}
+#strip button{flex:none;padding:0;width:68px;height:68px;border-radius:8px;overflow:hidden;border:2px solid transparent}
+#strip button.on{border-color:var(--acc);background:none}
+#strip img{width:100%;height:100%;object-fit:cover;display:block}
+#stage{position:relative;background:var(--soft);border-radius:10px;overflow:hidden;touch-action:none;min-height:200px}
+#cv{display:block;width:100%;height:auto}
+#empty{padding:60px 20px;text-align:center;color:var(--mut)}
+#busy{position:absolute;inset:0;display:none;place-items:center;white-space:pre-line;background:rgba(0,0,0,.45);color:#fff;text-align:center;padding:20px;font-size:15px}
+.tag{position:absolute;top:8px;padding:1px 8px;border-radius:6px;background:rgba(0,0,0,.6);color:#fff;font-size:13px;pointer-events:none;display:none}
+#hint{min-height:1.5em}
+aside{background:var(--soft);border-radius:10px;padding:14px}
+aside h2{font-size:17px;margin:0 0 4px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.chip{width:44px;height:44px;padding:0;border-radius:50%;border:2px solid var(--line)}
+.chip.on{border:4px solid var(--acc)}
+#active{font-weight:600}
+.add{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:8px;margin-top:8px}
+.add input[type=color]{width:52px;height:44px;padding:0;border:1px solid var(--line);border-radius:8px;background:none}
+.add input[type=text]{min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--bg);font-size:16px;color:inherit}
+details{margin-top:14px;font-size:14px;color:var(--mut)}
+#err{display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#fde8e8;color:#7a1010;font-size:15px}
+#log{margin:6px 0 0;padding-left:20px;font:13px/1.4 ui-monospace,monospace}
+</style>
+</head>
+<body>
+<main>
+<section>
+  <h1>Wall Painter</h1>
+  <p class="mut" id="status">Add photos of your rooms. Wall detection runs on this device.</p>
+  <div class="row" style="margin-top:8px">
+    <label class="btn">Add photos<input id="files" type="file" accept="image/*" multiple hidden></label>
+    <select id="quality" aria-label="Detection quality">
+      <option value="fast">Fast detection</option>
+      <option value="best">Best detection (bigger download)</option>
+    </select>
+  </div>
+  <div id="strip" aria-label="Photos"></div>
+  <div id="stage">
+    <div id="empty">No photo yet. Tap “Add photos”.</div>
+    <canvas id="cv" width="10" height="10" hidden></canvas>
+    <span class="tag" style="left:8px">Before</span><span class="tag" style="right:8px">After</span>
+    <div id="busy"></div>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button id="mView" class="on">Compare</button>
+    <button id="mTap">Tap to paint</button>
+    <button id="mTapX">Tap to unpaint</button>
+    <button id="mBrush">Brush</button>
+    <button id="mErase">Eraser</button>
+    <select id="target" aria-label="What you are painting"><option value="wall">Painting: walls</option><option value="ceil">Painting: ceiling</option></select>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button id="smaller" disabled>Smaller</button>
+    <button id="bigger" disabled>Bigger</button>
+    <button id="undo">Undo</button>
+    <button id="hl">Highlight: off</button>
+    <label class="mut" id="sizeBox" style="display:none;align-items:center;gap:6px">Size <input id="size" type="range" min="0.5" max="6" step="0.25" value="2"></label>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button id="auto">Find walls again</button>
+    <button id="save">Save image</button>
+  </div>
+  <p class="mut" id="hint" style="margin-top:8px"></p>
+  <div id="err" role="alert"></div>
+  <div id="previewNote" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:#fff4d6;color:#5a4200;font-size:15px">You are viewing this inside an app preview, which may block the AI model download. If walls are not found, save the file and open it in Chrome instead.</div>
+  <details id="logBox"><summary>Status details</summary><ol id="log"></ol></details>
+</section>
+
+<aside>
+  <h2>Paint color</h2>
+  <p class="mut">Now using: <span id="active"></span></p>
+  <div class="chips" id="chips"></div>
+  <button id="allWalls">Paint all walls in this photo with it</button>
+  <h2 style="margin-top:16px">Ceiling</h2>
+  <div class="row" id="ceilModes"><button data-m="none">Leave as is</button><button data-m="same">Same as walls</button><button data-m="color">Its own color</button></div>
+  <div class="chips" id="ceilChips"></div>
+  <h2 style="margin-top:16px">Your walls now</h2>
+  <p class="mut">The color these walls are painted today. The app needs it to show how much lighter or darker the new paint will be.</p>
+  <div class="chips" id="curChips"></div>
+  <div class="add">
+    <input type="color" id="newC" value="#c9bfae" aria-label="New color">
+    <input type="text" id="newN" placeholder="Name, e.g. SW Agreeable Gray" aria-label="New color name">
+    <button id="addC">Add</button>
+  </div>
+  <details>
+    <summary>How it works</summary>
+    <p>Two AI models run in your browser: one recognizes which parts of the photo are wall, the other traces exact edges so trim, doors, windows and furniture stay unpainted. The new color keeps the photo's light and shadows. The first run downloads the models (roughly 15 to 50 MB on Fast, about 130 MB on Best). Your photos never leave your device.</p>
+    <p>Screen colors are approximate. Check a real paint sample on your wall before buying.</p>
+  </details>
+</aside>
+</main>
+
+<script type="module">
+{
+const $=id=>document.getElementById(id);
+const plainInit=init=>{if(!init)return init;const o={...init};if(o.headers&&typeof o.headers.forEach==='function'&&!Array.isArray(o.headers)){const h={};o.headers.forEach((v,k)=>h[k]=v);o.headers=h}return o};
+const _fetch=window.fetch.bind(window);
+window.fetch=(u,init)=>_fetch(u instanceof Request?u.url:u,plainInit(init));
+const inPreview=location.protocol==='about:'||location.href.startsWith('blob:')||/claude/.test(location.hostname);
+const LIB=new URLSearchParams(location.search).get('lib')||'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+const SEG_IDS=()=>$('quality').value==='best'?['Xenova/segformer-b2-finetuned-ade-512-512','Xenova/segformer-b0-finetuned-ade-512-512']:['Xenova/segformer-b0-finetuned-ade-512-512','Xenova/segformer-b2-finetuned-ade-512-512'];
+const SAM_IDS={fast:'Xenova/slimsam-77-uniform',best:'Xenova/sam-vit-base'};
+const MAXSIDE=1400;
+
+// ---------- palette ----------
+let PAL=[['Alabaster SW 7008','#edeae0'],['White Duck SW 7010','#e5dfd2'],['Natural Choice SW 7011','#e3ded0'],['Pale Oak BM OC-20','#dcd5c8'],['Accessible Beige SW 7036','#d1c7b8'],['Evergreen Fog SW 9130','#95978a'],['Iron Ore SW 7069','#434341'],['Polished Mahogany SW 2838','#432722']];
+let active=4,ceil={mode:'none',idx:0};const CEIL=200;
+try{const s=JSON.parse(localStorage.getItem('wallpainter')||'null');if(s){PAL=s.PAL;active=s.active;if(s.ceil)ceil=s.ceil}}catch(e){}
+const savePal=()=>{try{localStorage.setItem('wallpainter',JSON.stringify({PAL,active,ceil}))}catch(e){}};
+
+// ---------- color math ----------
+const LIN=new Float32Array(256).map((_,i)=>{const v=i/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4});
+const OUT=new Uint8ClampedArray(4096).map((_,i)=>{const l=i/4095;return 255*(l<=.0031308?l*12.92:1.055*l**(1/2.4)-.055)});
+const hexLin=h=>[1,3,5].map(i=>LIN[parseInt(h.slice(i,i+2),16)]);
+
+// ---------- ui helpers ----------
+let busyMsg='',busyStart=0,lastLog='',lastProgress=0;
+const busy=t=>{const b=$('busy');if(t&&!busyMsg)busyStart=Date.now();busyMsg=t||'';b.style.display=t?'grid':'none';drawBusy()};
+function drawBusy(){if(!busyMsg)return;const s=Math.round((Date.now()-busyStart)/1000);$('busy').textContent=busyMsg+'\n('+s+' s)'+(lastLog?'\n'+lastLog:'')}
+setInterval(()=>{drawBusy();if(busyMsg&&lastProgress&&Date.now()-lastProgress>60000&&/Download|Loading/.test(busyMsg)){showErr('The download has not moved for a minute. Check your connection. If you opened this file from a file manager (the address starts with content://), that can block downloads; open it from a web address instead.');lastProgress=Date.now()}},1000);
+const hint=t=>$('hint').textContent=t;
+const status=t=>$('status').textContent=t;
+const log=t=>{lastLog=t.length>90?t.slice(0,90)+'…':t;const li=document.createElement('li');li.textContent=new Date().toLocaleTimeString()+'  '+t;$('log').append(li);console.log(t)};
+const showErr=t=>{const e=$('err');e.style.display=t?'block':'none';e.textContent=t||'';if(t)$('logBox').open=true};
+const tick=()=>new Promise(r=>setTimeout(r,0));
+
+// ---------- models ----------
+let T=null,dev=null,seg=null,sam=null,samQ=null;
+async function lib(){
+  if(T)return T;
+  busy('Loading the AI library…');log('Fetching AI library from '+LIB.replace(/^https:\/\//,''));lastProgress=Date.now();
+  const to=ms=>new Promise((_,rej)=>setTimeout(()=>rej(new Error('The AI library did not load within '+ms/1000+' seconds')),ms));
+  T=await Promise.race([import(LIB),to(60000)]);
+  if(!/^https?:$/.test(location.protocol)){T.env.useBrowserCache=false;T.env.useWasmCache=false}
+  T.env.allowLocalModels=false;
+  T.env.fetch=(u,init)=>window.fetch(u,init);
+  dev='wasm';log('AI library loaded. Running on this device\'s processor.');
+  return T;
+}
+const files={};
+function prog(label){return d=>{
+  lastProgress=Date.now();
+  if(d.status==='initiate')log('Getting '+d.file);
+  if(d.status==='done')log('Ready: '+d.file);
+  if(d.status==='progress'&&!d.total&&d.loaded)busy(label+'\n'+(d.loaded/1e6).toFixed(1)+' MB so far');
+  if(d.status==='progress'&&d.total){files[d.file]=[d.loaded,d.total];const L=Object.values(files).reduce((s,f)=>s+f[0],0),Tt=Object.values(files).reduce((s,f)=>s+f[1],0);
+    busy(`${label}\n${(L/1e6).toFixed(1)} of ${(Tt/1e6).toFixed(1)} MB`)}}}
+async function withDevice(fn){
+  try{return await fn(dev)}catch(e){if(dev==='webgpu'){console.warn('WebGPU failed, using WASM',e);dev='wasm';return await fn(dev)}throw e}
+}
+async function ensureSeg(){
+  if(seg)return seg;await lib();let err;
+  for(const id of SEG_IDS()){
+    try{log('Loading wall recognition model '+id);seg=await withDevice(d=>T.pipeline('image-segmentation',id,{device:d,dtype:'q8',progress_callback:prog('Downloading wall recognition model (first time only)…')}));log('Wall recognition model ready.');return seg}catch(e){err=e;log('Could not load '+id+': '+(e.message||e))}
+  }
+  throw err;
+}
+async function ensureSam(){
+  const q=$('quality').value;
+  if(sam&&samQ===q)return sam;
+  await lib();const id=SAM_IDS[q];
+  sam=await withDevice(async d=>({model:await T.SamModel.from_pretrained(id,{device:d,dtype:q==='best'||d==='wasm'?'q8':'fp32',progress_callback:prog('Downloading edge-tracing model (first time only)…')}),processor:await T.AutoProcessor.from_pretrained(id)}));
+  samQ=q;photos.forEach(p=>{p.emb=null});log('Edge-tracing model ready ('+id+').');
+  return sam;
+}
+
+// ---------- photos ----------
+const photos=[];let cur=null,mode='view',split=.5,hl=false;
+const cv=$('cv'),ctx=cv.getContext('2d',{willReadFrequently:true});
+$('files').onchange=async e=>{
+  const list=[...e.target.files];e.target.value='';
+  for(const f of list){
+    try{
+      const bmp=await createImageBitmap(f,{imageOrientation:'from-image'});
+      const s=Math.min(1,MAXSIDE/Math.max(bmp.width,bmp.height)),W=Math.round(bmp.width*s),H=Math.round(bmp.height*s);
+      const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(bmp,0,0,W,H);
+      const px=x.getImageData(0,0,W,H).data;
+      const p={name:f.name.replace(/\.[^.]+$/,''),W,H,px,canvas:c,lbl:new Uint8Array(W*H),undo:[],thumb:c.toDataURL('image/jpeg',.6)};
+      photos.push(p);
+    }catch(err){status('Could not open '+f.name)}
+  }
+  drawStrip();if(photos.length)open(photos[photos.length-list.length]||photos[0]);
+};
+function drawStrip(){
+  $('strip').innerHTML='';
+  photos.forEach((p,i)=>{const b=document.createElement('button');b.setAttribute('aria-label','Photo '+(i+1));b.className=p===cur?'on':'';const im=document.createElement('img');im.src=p.thumb;im.alt='';b.append(im);b.onclick=()=>open(p);$('strip').append(b)});
+}
+async function open(p){
+  cur=p;p.cur=p.cur||curDefault;drawStrip();drawCur();$('empty').hidden=true;cv.hidden=false;cv.width=p.W;cv.height=p.H;
+  p.out=p.out||new ImageData(p.W,p.H);paint();
+  if(!p.done)await autoDetect(p);
+}
+
+// ---------- mask utilities ----------
+function integral(m,W,H){const S=new Uint32Array((W+1)*(H+1));for(let y=0;y<H;y++){let r=0;for(let x=0;x<W;x++){r+=m[y*W+x]?1:0;S[(y+1)*(W+1)+x+1]=S[y*(W+1)+x+1]+r}}return S}
+function erode(m,W,H,r){
+  const S=integral(m,W,H),o=new Uint8Array(W*H);
+  for(let y=0;y<H;y++){const y0=Math.max(0,y-r),y1=Math.min(H,y+r+1);for(let x=0;x<W;x++){if(!m[y*W+x])continue;const x0=Math.max(0,x-r),x1=Math.min(W,x+r+1);
+    const s=S[y1*(W+1)+x1]-S[y0*(W+1)+x1]-S[y1*(W+1)+x0]+S[y0*(W+1)+x0];if(s===(y1-y0)*(x1-x0))o[y*W+x]=1}}
+  return o;
+}
+function boxBlur(src,W,H,r){
+  const t=new Float32Array(W*H),o=new Float32Array(W*H),n=2*r+1;
+  for(let y=0;y<H;y++){const row=y*W;let s=0;for(let x=-r;x<=r;x++)s+=src[row+Math.min(W-1,Math.max(0,x))];
+    for(let x=0;x<W;x++){t[row+x]=s/n;s+=src[row+Math.min(W-1,x+r+1)]-src[row+Math.max(0,x-r)]}}
+  for(let x=0;x<W;x++){let s=0;for(let y=-r;y<=r;y++)s+=t[Math.min(H-1,Math.max(0,y))*W+x];
+    for(let y=0;y<H;y++){o[y*W+x]=s/n;s+=t[Math.min(H-1,y+r+1)*W+x]-t[Math.max(0,y-r)*W+x]}}
+  return o;
+}
+function lumOf(p){if(p.lum)return p.lum;const n=p.W*p.H,I=new Float32Array(n);for(let k=0;k<n;k++)I[k]=(.299*p.px[k*4]+.587*p.px[k*4+1]+.114*p.px[k*4+2])/255;return p.lum=I}
+function guided(p,mask){ // edge-aware soft mask that snaps to edges in the photo
+  const {W,H}=p,I=lumOf(p),n=W*H,r=Math.max(2,Math.round(Math.max(W,H)/350)),eps=4e-4;
+  const P=new Float32Array(n);for(let k=0;k<n;k++)P[k]=mask[k];
+  const II=new Float32Array(n),IP=new Float32Array(n);for(let k=0;k<n;k++){II[k]=I[k]*I[k];IP[k]=I[k]*P[k]}
+  const mI=boxBlur(I,W,H,r),mP=boxBlur(P,W,H,r),mII=boxBlur(II,W,H,r),mIP=boxBlur(IP,W,H,r);
+  const A=new Float32Array(n),B=new Float32Array(n);
+  for(let k=0;k<n;k++){const v=mII[k]-mI[k]*mI[k],c=mIP[k]-mI[k]*mP[k];A[k]=c/(v+eps);B[k]=mP[k]-A[k]*mI[k]}
+  const mA=boxBlur(A,W,H,r),mB=boxBlur(B,W,H,r),q=new Float32Array(n);
+  for(let k=0;k<n;k++){const v=mA[k]*I[k]+mB[k];q[k]=v<=.15?0:v>=.85?1:(v-.15)/.7}
+  return q;
+}
+
+// ---------- AI steps ----------
+async function segmentWalls(p){
+  await ensureSeg();busy('Recognizing walls…');await tick();
+  const raw=T.RawImage.fromCanvas(p.canvas);
+  const res=await seg(raw);
+  const n=p.W*p.H,ids=new Uint8Array(n);
+  res.forEach((r,i)=>{const d=r.mask.data,ch=r.mask.channels||1;for(let k=0;k<n;k++)if(d[k*ch]>127)ids[k]=i+1});
+  const cls=name=>{const m=new Uint8Array(n),i=res.findIndex(r=>r.label===name)+1;if(i)for(let k=0;k<n;k++)if(ids[k]===i)m[k]=1;return m};
+  const notCls=m=>{const o=new Uint8Array(n);for(let k=0;k<n;k++)o[k]=ids[k]&&!m[k]?1:0;return erode(o,p.W,p.H,2)};
+  const wall=cls('wall');p.wall=wall;p.other=notCls(wall);p.ceil=cls('ceiling');p.ceilOther=notCls(p.ceil);p.raw=raw;
+  let wc=0;for(let k=0;k<n;k++)wc+=wall[k];log('Recognized: '+res.map(r=>r.label).join(', ')+'. Wall = '+(100*wc/n).toFixed(0)+'% of photo.');
+}
+async function prepSam(p){
+  await ensureSam();if(p.emb)return;busy('Tracing edges…');await tick();
+  const raw=p.raw||T.RawImage.fromCanvas(p.canvas);p.raw=raw;
+  const run=async()=>{const inp=await sam.processor(raw);p.emb=await sam.model.get_image_embeddings(inp);const [rh,rw]=inp.reshaped_input_sizes[0];p.rh=rh;p.rw=rw;
+    const ps=sam.processor.image_processor?.pad_size||{height:1024,width:1024};p.pad=ps.height||1024};
+  try{await run()}catch(e){if(dev==='webgpu'){dev='wasm';sam=null;await ensureSam();await run()}else throw e}
+}
+async function samRun(p,prompts){ // prompts: [[ [x,y,label], ... ], ...] (same length each)
+  const P=prompts.length,m=prompts[0].length,sx=p.rw/p.W,sy=p.rh/p.H;
+  const pts=new Float32Array(P*m*2),lab=new BigInt64Array(P*m);let i=0,j=0;
+  for(const pr of prompts)for(const [x,y,l] of pr){pts[i++]=x*sx;pts[i++]=y*sy;lab[j++]=BigInt(l)}
+  const out=await sam.model({...p.emb,input_points:new T.Tensor('float32',pts,[1,P,m,2]),input_labels:new T.Tensor('int64',lab,[1,P,m])});
+  const pm=out.pred_masks,d=pm.dims,M=d[d.length-1];
+  return {data:pm.data,M,iou:out.iou_scores.data,P};
+}
+// one low-res mask (logits) -> geometry helpers
+function lrStats(p,R,pi,mi,S=p.wall,O=p.other){
+  const {M}=R,base=(pi*3+mi)*M*M,s=M/p.pad,vw=Math.ceil(p.rw*s),vh=Math.ceil(p.rh*s);
+  let A=0,inW=0,inO=0;
+  for(let v=0;v<vh;v++)for(let u=0;u<vw;u++){if(R.data[base+v*M+u]<=0)continue;A++;
+    const x=Math.min(p.W-1,Math.floor((u+.5)/s*p.W/p.rw)),y=Math.min(p.H-1,Math.floor((v+.5)/s*p.H/p.rh)),k=y*p.W+x;
+    if(S&&S[k])inW++;if(O&&O[k])inO++}
+  return {A,inW:A?inW/A:0,inO:A?inO/A:0,iou:R.iou[pi*3+mi]};
+}
+function lrUpsample(p,R,pi,mi){ // bilinear on logits, full-size binary mask
+  const {M}=R,base=(pi*3+mi)*M*M,s=M/p.pad,o=new Uint8Array(p.W*p.H),fx=p.rw/p.W*s,fy=p.rh/p.H*s,D=R.data;
+  for(let y=0;y<p.H;y++){const v=(y+.5)*fy-.5,v0=Math.max(0,Math.floor(v)),v1=Math.min(M-1,v0+1),tv=Math.min(1,Math.max(0,v-v0));
+    for(let x=0;x<p.W;x++){const u=(x+.5)*fx-.5,u0=Math.max(0,Math.floor(u)),u1=Math.min(M-1,u0+1),tu=Math.min(1,Math.max(0,u-u0));
+      const a=D[base+v0*M+u0]*(1-tu)+D[base+v0*M+u1]*tu,b=D[base+v1*M+u0]*(1-tu)+D[base+v1*M+u1]*tu;
+      if(a*(1-tv)+b*tv>0)o[y*p.W+x]=1}}
+  return o;
+}
+
+// ---------- automatic wall finding ----------
+// Trace one surface (walls or ceiling): sample points inside what the recognizer found, let the edge tracer
+// outline each one, then keep paint off trim.
+async function traceSurface(p,S,O,label){
+  const {W,H}=p,n=W*H,big=Math.max(W,H),union=new Uint8Array(n);
+  let sPx=0;for(let k=0;k<n;k++)sPx+=S[k];
+  if(sPx<n*.01){log('No '+label+' recognized in this photo.');return null}
+  const E=erode(S,W,H,Math.round(.012*big));
+  let used=0,accepted=0;
+  for(const step of[.06,.035,.02]){
+    const g=Math.round(step*big),pts=[];
+    for(let y=g>>1;y<H;y+=g)for(let x=g>>1;x<W;x+=g){const k=y*W+x;if(E[k]&&!union[k])pts.push([x,y])}
+    for(let b=0;b<pts.length&&used<120;b+=6){
+      const batch=pts.slice(b,b+6).filter(([x,y])=>!union[y*W+x]);if(!batch.length)continue;
+      busy(`Painting ${label}… ${Math.min(99,Math.round(used/1.2))}%`);await tick();
+      const R=await samRun(p,batch.map(([x,y])=>[[x,y,1]]));used+=batch.length;
+      for(let i=0;i<batch.length;i++){
+        let best=-1,bestA=0;
+        for(let m=0;m<3;m++){const st=lrStats(p,R,i,m,S,O);if(st.inW>=.6&&st.inO<=.15&&st.A>bestA){best=m;bestA=st.A}}
+        if(best<0)continue;accepted++;
+        const mk=lrUpsample(p,R,i,best);for(let k=0;k<n;k++)if(mk[k]&&!O[k])union[k]=1;
+      }
+    }
+  }
+  let cov=0;for(let k=0;k<n;k++)if(union[k]&&S[k])cov++;
+  log(label+': '+accepted+' of '+used+' samples traced, covering '+(100*cov/Math.max(1,sPx)).toFixed(0)+'% of what was recognized.');
+  busy('Cleaning up edges…');await tick();
+  const cand=new Uint8Array(n),both=new Uint8Array(n);let nb=0;
+  for(let k=0;k<n;k++){if(union[k]||(S[k]&&!O[k]))cand[k]=1;if(union[k]&&S[k]){both[k]=1;nb++}}
+  const fin=refineMask(p,cand,nb>n*.01?both:S);
+  fillSpecks(fin,W,H,Math.round(n*.0003),O);
+  return fin;
+}
+async function autoDetect(p){
+  setBusyUI(true);
+  try{
+    if(!p.wall)await segmentWalls(p);
+    await prepSam(p);
+    const n=p.W*p.H,walls=await traceSurface(p,p.wall,p.other,'walls');
+    pushUndo(p);p.lbl.fill(0);
+    if(walls)for(let k=0;k<n;k++)if(walls[k])p.lbl[k]=active+1;
+    p.done=true;p.ceilDone=false;
+    if(ceil.mode!=='none')await detectCeiling(p,true);
+    invalidate(p);paint();
+    let c=0;for(let k=0;k<n;k++)if(p.lbl[k]&&p.lbl[k]!==CEIL)c++;
+    log('Painted '+(100*c/n).toFixed(0)+'% of the photo as wall.');
+    showErr(c<n*.02?'Very little wall was found in this photo. Use “Tap to paint” on each wall.':'');
+    hint('Drag across the photo to compare. Missed a spot? “Tap to paint” it. Painted something wrong? “Tap to unpaint”.');
+  }catch(e){console.error(e);log('ERROR: '+(e.stack||e.message||e));showErr('Wall finding failed: '+(e.message||e)+'. '+(/^content:|^file:/.test(location.protocol)?'Opening the file from a file manager can block the AI download. Open the app from a web address instead. ':inPreview?'This preview may be blocking the AI model download. Save the file and open it in Chrome. ':'Check your internet connection (the first run downloads the AI models), then tap “Find walls again”. ')+' If it keeps failing, open Status details and send me what it says.')}
+  finally{busy('');setBusyUI(false)}
+}
+async function detectCeiling(p,inside){
+  if(p.ceilDone)return;
+  if(!inside)setBusyUI(true);
+  try{
+    if(!p.wall)await segmentWalls(p);
+    await prepSam(p);
+    const c=await traceSurface(p,p.ceil,p.ceilOther,'ceiling');
+    for(let k=0;k<p.lbl.length;k++)if(p.lbl[k]===CEIL)p.lbl[k]=0;
+    if(c)for(let k=0;k<p.lbl.length;k++)if(c[k]&&!p.lbl[k])p.lbl[k]=CEIL;
+    p.ceilDone=true;
+    if(!c)hint('No ceiling recognized in this photo. Choose “Ceiling” under Painting and tap it.');
+  }catch(e){console.error(e);log('ERROR: '+(e.stack||e.message||e));showErr('Ceiling finding failed: '+(e.message||e))}
+  finally{if(!inside){busy('');setBusyUI(false);invalidate(p);paint()}}
+}
+// Keep paint off trim: near the edge of a painted area, only keep pixels that match the nearby wall color
+// and can be reached from the wall without crossing a visible line (the shadow line where wall meets trim).
+function refineMask(p,cand,coreSrc){
+  const {W,H}=p,n=W*H,big=Math.max(W,H),lab=labOf(p);
+  let core=erode(coreSrc,W,H,Math.max(3,Math.round(.01*big))),cc=0;for(let k=0;k<n;k++)cc+=core[k];
+  if(cc<n*.002)core=erode(coreSrc,W,H,2);
+  const rr=Math.max(8,Math.round(.03*big)),c=new Float32Array(n),Lc=new Float32Array(n),Ac=new Float32Array(n),Bc=new Float32Array(n);
+  for(let k=0;k<n;k++)if(core[k]){c[k]=1;Lc[k]=lab.L[k];Ac[k]=lab.A[k];Bc[k]=lab.B[k]}
+  const bc=boxBlur(c,W,H,rr),bL=boxBlur(Lc,W,H,rr),bA=boxBlur(Ac,W,H,rr),bB=boxBlur(Bc,W,H,rr);
+  const G=gradOf(p),inner=erode(cand,W,H,Math.max(6,Math.round(.025*big))),out=new Uint8Array(n);
+  const ok=k=>{const w=bc[k];if(w<.01)return false;const dL=lab.L[k]-bL[k]/w;return dL<5&&dL>-35&&Math.abs(lab.A[k]-bA[k]/w)<4&&Math.abs(lab.B[k]-bB[k]/w)<4.5&&G[k]<2};
+  const q=new Int32Array(n);let h=0,t=0;
+  for(let k=0;k<n;k++)if(inner[k]&&cand[k]){out[k]=1;q[t++]=k}
+  if(!t)for(let k=0;k<n;k++)if(core[k]){out[k]=1;q[t++]=k}
+  while(h<t){const k=q[h++],x=k%W;for(const nb of[x>0?k-1:-1,x<W-1?k+1:-1,k-W,k+W])if(nb>=0&&nb<n&&!out[nb]&&cand[nb]&&ok(nb)){out[nb]=1;q[t++]=nb}}
+  return out;
+}
+function gradOf(p){if(p.grad)return p.grad;const {W,H}=p,L=labOf(p).L,G=new Float32Array(W*H);
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){const k=y*W+x;G[k]=Math.max(Math.abs(L[k+1]-L[k-1]),Math.abs(L[k+W]-L[k-W]))/2}return p.grad=G}
+function fillSpecks(m,W,H,maxA,block){
+  const seen=new Uint8Array(W*H),q=new Int32Array(W*H);
+  for(let s=0;s<W*H;s++){if(m[s]||seen[s])continue;let h=0,t=0,edge=false,blocked=false;q[t++]=s;seen[s]=1;
+    while(h<t){const k=q[h++],x=k%W,y=(k/W)|0;if(x===0||y===0||x===W-1||y===H-1)edge=true;if(block[k])blocked=true;if(t>maxA)continue;
+      for(const nb of[x>0?k-1:-1,x<W-1?k+1:-1,y>0?k-W:-1,y<H-1?k+W:-1])if(nb>=0&&!m[nb]&&!seen[nb]){seen[nb]=1;q[t++]=nb}}
+    if(!edge&&!blocked&&t<=maxA)for(let i=0;i<t;i++)m[q[i]]=1}
+}
+
+// ---------- tap tools ----------
+let last=null;
+async function tap(p,x,y,add){
+  setBusyUI(true);
+  try{
+    await prepSam(p);busy(add?'Finding that wall…':'Finding that area…');await tick();
+    const R=await samRun(p,[[[x,y,1]]]);
+    const st=[0,1,2].map(m=>({m,...lrStats(p,R,0,m)})).sort((a,b)=>a.A-b.A);
+    let idx;
+    if(add){idx=-1;st.forEach((s,i)=>{if(s.A>0&&(!p.wall||s.inW>=.4)&&s.inO<=.25)idx=i});if(idx<0)idx=st.reduce((bi,s,i)=>s.iou>st[bi].iou?i:bi,0)}
+    else idx=st.reduce((bi,s,i)=>s.iou>st[bi].iou?i:bi,0);
+    pushUndo(p);last={p,R,st,idx,add,before:p.lbl.slice()};applyLast();
+  }catch(e){console.error(e);log('ERROR: '+(e.stack||e.message||e));showErr('Could not trace that area: '+(e.message||e))}
+  finally{busy('');setBusyUI(false)}
+}
+function applyLast(){
+  const {p,R,st,idx,add,before}=last;p.lbl.set(before);
+  let mk=lrUpsample(p,R,0,st[idx].m);if(add)mk=refineMask(p,mk,mk);const tv=$('target').value==='ceil'?CEIL:active+1;for(let k=0;k<mk.length;k++)if(mk[k])p.lbl[k]=add?tv:0;
+  if(add&&tv===CEIL&&ceil.mode==='none'){ceil.mode='same';savePal();drawCeil()}
+  $('smaller').disabled=idx===0;$('bigger').disabled=idx===st.length-1;
+  invalidate(p);paint();
+}
+$('smaller').onclick=()=>{if(last&&last.idx>0){last.idx--;applyLast()}};
+$('bigger').onclick=()=>{if(last&&last.idx<last.st.length-1){last.idx++;applyLast()}};
+
+// ---------- brush ----------
+let stroke=null;
+function labOf(p){if(p.lab)return p.lab;const n=p.W*p.H,L=new Float32Array(n),A=new Float32Array(n),B=new Float32Array(n),f=t=>t>.008856?Math.cbrt(t):7.787*t+16/116;
+  for(let k=0;k<n;k++){const r=LIN[p.px[k*4]],g=LIN[p.px[k*4+1]],b=LIN[p.px[k*4+2]],X=f((r*.4124+g*.3576+b*.1805)/.9505),Y=f(r*.2126+g*.7152+b*.0722),Z=f((r*.0193+g*.1192+b*.9505)/1.089);L[k]=116*Y-16;A[k]=500*(X-Y);B[k]=200*(Y-Z)}
+  return p.lab={L:boxBlur(L,p.W,p.H,1),A:boxBlur(A,p.W,p.H,2),B:boxBlur(B,p.W,p.H,2)}}
+function dab(p,x,y){const R=+$('size').value*Math.max(p.W,p.H)/100,R2=R*R,v=mode==='brush'?($('target').value==='ceil'?CEIL:active+1):0,lab=p.lab,s=stroke;
+  for(let yy=Math.max(0,Math.floor(y-R));yy<=Math.min(p.H-1,Math.ceil(y+R));yy++)for(let xx=Math.max(0,Math.floor(x-R));xx<=Math.min(p.W-1,Math.ceil(x+R));xx++){const dx=xx-x,dy=yy-y;if(dx*dx+dy*dy>R2)continue;const k=yy*p.W+xx;
+    if(v===0){p.lbl[k]=0;continue}
+    if(Math.abs(lab.A[k]-s.A)<5&&Math.abs(lab.B[k]-s.B)<6&&lab.L[k]>s.L-22&&lab.L[k]<s.L+14)p.lbl[k]=v}}
+
+// ---------- rendering ----------
+function invalidate(p){p.alpha=null}
+function pushUndo(p){p.undo.push(p.lbl.slice());if(p.undo.length>15)p.undo.shift();last=null;$('smaller').disabled=$('bigger').disabled=true}
+function smoothBin(m,W,H,r){const f=new Float32Array(m.length);for(let k=0;k<m.length;k++)f[k]=m[k];const s=boxBlur(f,W,H,r),o=new Uint8Array(m.length);for(let k=0;k<m.length;k++)o[k]=s[k]>=.5?1:0;return o}
+function normBlur(mask,vals,W,H,r){const n=mask.length,c=new Float32Array(n);for(let k=0;k<n;k++)c[k]=mask[k];const bc=boxBlur(c,W,H,r);
+  return [bc,...vals.map(V=>{const t=new Float32Array(n);for(let k=0;k<n;k++)if(mask[k])t[k]=V[k];return boxBlur(t,W,H,r)})]}
+function cleanAlpha(p,m){
+  const {W,H}=p,n=W*H,big=Math.max(W,H),lab=labOf(p);
+  // 1. remove jaggies: majority smoothing of the outline
+  let ms=smoothBin(m,W,H,Math.max(2,Math.round(big/450)));ms=smoothBin(ms,W,H,Math.max(2,Math.round(big/450)));
+  // 2. band along the outline where edge pixels get re-decided
+  const B=Math.max(5,Math.round(big/150)),f=new Float32Array(n);for(let k=0;k<n;k++)f[k]=ms[k];const sb=boxBlur(f,W,H,B);
+  const inM=erode(ms,W,H,(B>>1)+1),inv=new Uint8Array(n);for(let k=0;k<n;k++)inv[k]=ms[k]?0:1;const outM=erode(inv,W,H,(B>>1)+1);
+  const [ci,Li,Ai,Bi]=normBlur(inM,[lab.L,lab.A,lab.B],W,H,2*B),[co,Lo,Ao,Bo]=normBlur(outM,[lab.L,lab.A,lab.B],W,H,2*B);
+  const base=guided(p,ms),a=new Float32Array(n);
+  for(let k=0;k<n;k++){
+    if(sb[k]<=.001){a[k]=0;continue}if(sb[k]>=.999){a[k]=1;continue}
+    if(ci[k]<.01||co[k]<.01){a[k]=base[k];continue}
+    const iL=Li[k]/ci[k],iA=Ai[k]/ci[k],iB=Bi[k]/ci[k],oL=Lo[k]/co[k],oA=Ao[k]/co[k],oB=Bo[k]/co[k],L=lab.L[k],A=lab.A[k],Bb=lab.B[k];
+    const din=Math.hypot(L-iL,2*(A-iA),2*(Bb-iB)),dout=Math.hypot(L-oL,2*(A-oA),2*(Bb-oB)),con=Math.hypot(iL-oL,2*(iA-oA),2*(iB-oB));
+    let t=dout/(din+dout+1e-6);t=t<=.3?0:t>=.7?1:(t-.3)/.4;t=t*t*(3-2*t);
+    const w=Math.min(1,Math.max(0,(con-3)/7));
+    a[k]=w*t+(1-w)*base[k];
+  }
+  return a;
+}
+function computeAlpha(p){
+  const n=p.W*p.H,ids=[...new Set(p.lbl)].filter(v=>v);p.alpha=ids.map(v=>{const m=new Uint8Array(n);for(let k=0;k<n;k++)m[k]=p.lbl[k]===v?1:0;return [v,cleanAlpha(p,m)]});
+  // the walls' typical color in this photo (per channel, linear), used to keep lighting
+  const s=[[],[],[]],step=Math.max(1,Math.floor(n/60000));
+  for(let k=0;k<n;k+=step)if(p.lbl[k])for(let c=0;c<3;c++)s[c].push(LIN[p.px[k*4+c]]);
+  p.med=s.map(a=>{a.sort((x,y)=>x-y);return a.length?a[a.length>>1]:.5});
+}
+function render(p){
+  if(!p.alpha)computeAlpha(p);
+  const n=p.W*p.H,o=p.out.data,px=p.px;
+  const cw=hexLin(p.cur||curDefault),cc=hexLin('#f1eee8');
+  const R=p.alpha.filter(([v])=>v!==CEIL||ceil.mode!=='none').map(([v,a])=>{const isC=v===CEIL,idx=isC?(ceil.mode==='same'?active:ceil.idx):v-1,base=isC?cc:cw,t=hexLin(PAL[idx]?.[1]||'#888888');return [a,t.map((tc,c)=>tc/Math.max(base[c],1e-4))]});
+  for(let k=0;k<n;k++){const j=k*4;let r=LIN[px[j]],g=LIN[px[j+1]],b=LIN[px[j+2]],wr=r,wg=g,wb=b;
+    for(const[a,f]of R){const w=a[k];if(w>0){wr+=w*(r*f[0]-r);wg+=w*(g*f[1]-g);wb+=w*(b*f[2]-b)}}
+    o[j]=OUT[Math.min(4095,wr*4095|0)];o[j+1]=OUT[Math.min(4095,wg*4095|0)];o[j+2]=OUT[Math.min(4095,wb*4095|0)];o[j+3]=255}
+}
+function paint(fast){
+  const p=cur;if(!p)return;
+  if(!fast)render(p);
+  const img=new ImageData(new Uint8ClampedArray(p.out.data),p.W,p.H),d=img.data,W=p.W,H=p.H;
+  if(mode==='view'){const sx=Math.round(split*W);
+    for(let y=0;y<H;y++){const s=y*W*4;d.set(p.px.subarray(s,s+sx*4),s);for(let x=Math.max(0,sx-2);x<Math.min(W,sx+2);x++){const q=s+x*4;d[q]=d[q+1]=d[q+2]=255}}}
+  if(hl||stroke){for(let k=0;k<p.lbl.length;k++)if(p.lbl[k]){const q=k*4;d[q]=d[q]*.6+29*.4;d[q+1]=d[q+1]*.6+43*.4;d[q+2]=d[q+2]*.6+216*.4}}
+  ctx.putImageData(img,0,0);
+  document.querySelectorAll('.tag').forEach(t=>t.style.display=mode==='view'?'block':'none');
+}
+
+// ---------- input ----------
+const XY=e=>{const r=cv.getBoundingClientRect();return [(e.clientX-r.left)/r.width*cur.W,(e.clientY-r.top)/r.height*cur.H]};
+let dragging=false,busyNow=false;
+cv.addEventListener('pointerdown',e=>{if(!cur||busyNow)return;cv.setPointerCapture(e.pointerId);const [x,y]=XY(e);
+  if(mode==='view'){dragging=true;split=Math.min(1,Math.max(0,x/cur.W));paint(true)}
+  else if(mode==='tap'||mode==='tapx')tap(cur,Math.round(x),Math.round(y),mode==='tap');
+  else{pushUndo(cur);const lab=labOf(cur),k=Math.floor(y)*cur.W+Math.floor(x);stroke={x,y,L:lab.L[k],A:lab.A[k],B:lab.B[k]};dab(cur,x,y);paint(true)}});
+cv.addEventListener('pointermove',e=>{if(!cur)return;const [x,y]=XY(e);
+  if(dragging){split=Math.min(1,Math.max(0,x/cur.W));paint(true)}
+  else if(stroke){const d=Math.hypot(x-stroke.x,y-stroke.y),k=Math.max(1,Math.ceil(d/3));for(let i=1;i<=k;i++)dab(cur,stroke.x+(x-stroke.x)*i/k,stroke.y+(y-stroke.y)*i/k);stroke.x=x;stroke.y=y;paint(true)}});
+for(const ev of['pointerup','pointercancel'])cv.addEventListener(ev,()=>{dragging=false;if(stroke){stroke=null;invalidate(cur);paint()}});
+const MODES={mView:'view',mTap:'tap',mTapX:'tapx',mBrush:'brush',mErase:'erase'};
+const HINTS={view:'Drag across the photo to compare before and after.',tap:'Tap a wall the paint missed. Use Smaller or Bigger if it grabbed too little or too much.',tapx:'Tap anything painted by mistake (trim, a door, a cabinet). Use Smaller or Bigger to adjust.',brush:'Start each stroke on the wall. The brush only paints pixels that match the wall where you started, so trim and furniture stay clear.',erase:'Brush away paint by hand.'};
+for(const id in MODES)$(id).onclick=()=>{mode=MODES[id];for(const j in MODES)$(j).classList.toggle('on',j===id);$('sizeBox').style.display=mode==='brush'||mode==='erase'?'flex':'none';hint(HINTS[mode]);paint(true)};
+$('hl').onclick=()=>{hl=!hl;$('hl').textContent='Highlight: '+(hl?'on':'off');paint(true)};
+$('undo').onclick=()=>{if(!cur||!cur.undo.length)return;cur.lbl.set(cur.undo.pop());last=null;$('smaller').disabled=$('bigger').disabled=true;invalidate(cur);paint()};
+$('auto').onclick=()=>{if(cur&&!busyNow)autoDetect(cur)};
+$('quality').onchange=()=>{seg=null;photos.forEach(p=>{p.wall=null;p.ceilDone=false});if(cur&&!busyNow){cur.done=false;autoDetect(cur)}};
+$('save').onclick=()=>{if(!cur)return;const c=document.createElement('canvas');c.width=cur.W;c.height=cur.H;c.getContext('2d').putImageData(cur.out,0,0);
+  c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`${cur.name} - ${PAL[active][0]}.jpg`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)},'image/jpeg',.92)};
+function setBusyUI(b){busyNow=b;['auto','quality','undo'].forEach(id=>$(id).disabled=b)}
+
+// ---------- palette ui ----------
+function drawChips(){
+  $('chips').innerHTML='';
+  PAL.forEach(([n,c],i)=>{const b=document.createElement('button');b.className='chip'+(i===active?' on':'');b.style.background=c;b.title=n;b.setAttribute('aria-label',n);
+    b.onclick=()=>pick(i);$('chips').append(b)});
+  $('active').textContent=PAL[active][0];
+}
+function pick(i){
+  const prev=active;active=i;savePal();drawChips();
+  if(cur){const vals=new Set(cur.lbl);vals.delete(0);vals.delete(CEIL);
+    if(vals.size===1&&vals.has(prev+1)){for(let k=0;k<cur.lbl.length;k++)if(cur.lbl[k]&&cur.lbl[k]!==CEIL)cur.lbl[k]=i+1;invalidate(cur);paint()}
+    else if(vals.size>1)hint('This photo has more than one color. Tap a wall to give it this color, or use “Paint all walls”.')}
+}
+$('allWalls').onclick=()=>{if(!cur)return;pushUndo(cur);for(let k=0;k<cur.lbl.length;k++)if(cur.lbl[k]&&cur.lbl[k]!==CEIL)cur.lbl[k]=active+1;invalidate(cur);paint()};
+$('addC').onclick=()=>{const c=$('newC').value,n=$('newN').value.trim()||c;PAL.push([n,c]);$('newN').value='';pick(PAL.length-1)};
+let curDefault='#d6d1c8';try{curDefault=localStorage.getItem('wallpainter-cur')||curDefault}catch(e){}
+const NOWS=[['Greige (most of your house)','#d6d1c8'],['Dark green (hall and family room)','#46584c'],['Off-white','#efece4']];
+function drawCur(){
+  const c=cur?.cur||curDefault;$('curChips').innerHTML='';
+  NOWS.forEach(([n,h])=>{const b=document.createElement('button');b.className='chip'+(h===c?' on':'');b.style.background=h;b.title=n;b.setAttribute('aria-label','Walls now: '+n);b.onclick=()=>setCur(h);$('curChips').append(b)});
+  const l=document.createElement('label');l.className='chip'+(NOWS.some(x=>x[1]===c)?'':' on');l.title='Other color';l.style.cssText='display:inline-block;overflow:hidden;background:'+(NOWS.some(x=>x[1]===c)?'conic-gradient(#d9c7b0,#95978a,#434341,#e5dfd2,#d9c7b0)':c);
+  const i=document.createElement('input');i.type='color';i.value=c;i.setAttribute('aria-label','Walls now: other color');i.style.cssText='opacity:0;width:100%;height:100%';i.onchange=()=>setCur(i.value);l.append(i);$('curChips').append(l);
+}
+function setCur(h){if(cur){cur.cur=h}curDefault=h;try{localStorage.setItem('wallpainter-cur',h)}catch(e){}drawCur();if(cur){invalidate(cur);paint()}}
+function drawCeil(){
+  document.querySelectorAll('#ceilModes button').forEach(b=>b.classList.toggle('on',b.dataset.m===ceil.mode));
+  $('ceilChips').innerHTML='';$('ceilChips').style.display=ceil.mode==='color'?'flex':'none';
+  PAL.forEach(([n,c],i)=>{const b=document.createElement('button');b.className='chip'+(i===ceil.idx?' on':'');b.style.background=c;b.title=n;b.setAttribute('aria-label','Ceiling: '+n);
+    b.onclick=()=>{ceil.idx=i;savePal();drawCeil();if(cur){invalidate(cur);paint()}};$('ceilChips').append(b)});
+}
+$('ceilModes').onclick=async e=>{const m=e.target.dataset?.m;if(!m)return;ceil.mode=m;savePal();drawCeil();
+  if(cur&&m!=='none'&&!cur.ceilDone&&!busyNow)await detectCeiling(cur);
+  if(cur){invalidate(cur);paint()}};
+drawChips();drawCeil();drawCur();hint('Add a photo to start.');if(inPreview)$('previewNote').style.display='block';
+window.__wp={photos,get cur(){return cur},autoDetect,setModels:(s,m)=>{seg=s;sam=m;samQ=$('quality').value},lib};
+}
+</script>
+</body>
+</html>
